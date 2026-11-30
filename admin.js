@@ -30,7 +30,6 @@
   async function loadAll() {
     const [o, p, c, b, pr, s, ic, tx, mv, sp, cp] = await Promise.all([Store.orders(), Store.products(), Store.categories(), Store.banners(), Store.profiles(), Store.settings(), Store.importedCustomers().catch(() => []), Store.transactions().catch(() => []), Store.stockMoves().catch(() => null), Store.suppliers().catch(() => null), Store.coupons().catch(() => null)]);
     [A.emps, A.recs] = await Promise.all([Store.employees().catch(() => null), Store.recurring().catch(() => null)]);
-    [A.mprices, A.igposts] = await Promise.all([Store.marketPrices().catch(() => []), Store.igPosts().catch(() => [])]);
     [A.dmoves, A.cmeta, A.dcloses, A.alog] = await Promise.all([Store.driverMoves().catch(() => []), Store.custMeta().catch(() => []), Store.dayCloses().catch(() => []), A.me && A.me.role === "admin" ? Store.auditLog().catch(() => []) : Promise.resolve([])]);
     Object.assign(A, { orders: o, products: p, cats: c, banners: b, profiles: pr, settings: s || {}, imported: ic || [], tx: tx || [], moves: mv, sups: sp, cps: cp });
     const ids = new Set(o.map((x) => x.id));
@@ -749,176 +748,6 @@
     XLSX.writeFile(wb, `Goten-${all ? "backup" : "accounts"}-${dayKey(new Date())}.xlsx`);
     toast("✅ الملف اتنزّل");
   }
-  // =================== 🧮 أداة التسعير والتوقعات ===================
-  const PR_DEF = { days: 60, overhead: "", varOrder: 0.5, knet: 1, waste: 3, target: 900, orders: "", aov: "", margin: "", mkt: 0, ofCost: 6, ofPcs: 10, ofW: 0.35, ofExtra: 1, ofProfit: 5 };
-  const prGet = () => ({ ...PR_DEF, ...(A.settings.pricing || {}), ...(A.prLocal || {}) });
-  // البيانات الحقيقية من التطبيق للفترة
-  function prData(days) {
-    const now = Date.now(), D = 86400000, since = now - days * D, inW = (d) => d && new Date(d).getTime() >= since;
-    const del = A.orders.filter((o) => o.status === "delivered" && inW(o.delivered_at || o.created_at));
-    let rev = 0, cost = 0, revC = 0;
-    del.forEach((o) => (o.items || []).forEach((i) => { const p = A.products.find((q) => q.id === i.id), r = num(i.price) * num(i.qty); rev += r; if (p && p.cost != null) { cost += num(p.cost) * num(i.qty); revC += r; } }));
-    const tx = A.tx.filter((t) => inW(txD(t))), s = (k) => sum(tx.filter((t) => t.kind === k));
-    const months = days / 30.4;
-    const ohTx = (s("expense") + s("salary")) / months;
-    const ohFixed = sum((A.recs || []).filter((r) => r.active !== false)) + sum((A.emps || []).filter((e) => e.active !== false), (e) => e.salary);
-    const waste = (A.moves || []).filter((m) => m.kind === "waste" && inW(m.created_at)).reduce((a, m) => { const p = A.products.find((q) => q.id === m.product_id); return a + Math.abs(num(m.qty)) * num(m.cost != null ? m.cost : p && p.cost); }, 0);
-    const drv = sum(del, (o) => o.driver_earning);
-    // اتجاه الطلب: آخر 30 يوم مقابل الـ 30 اللي قبلها
-    const all = A.orders.filter((o) => o.status === "delivered"), cnt = (a, b) => all.filter((o) => { const t = new Date(o.delivered_at || o.created_at).getTime(); return t >= now - a * D && t < now - b * D; });
-    const l30 = cnt(30, 0), p30 = cnt(60, 30);
-    const growth = p30.length >= 5 ? Math.max(-0.5, Math.min(0.5, (l30.length - p30.length) / p30.length)) : null;
-    const phones = new Map(); all.forEach((o) => phones.set(o.phone, (phones.get(o.phone) || 0) + 1));
-    const repeat = phones.size ? [...phones.values()].filter((n) => n > 1).length / phones.size : null;
-    // أيام الأسبوع
-    const wd = [0, 0, 0, 0, 0, 0, 0]; del.forEach((o) => wd[new Date(o.delivered_at || o.created_at).getDay()]++);
-    return { n: del.length, rev, cost, revC, gm: revC ? (revC - cost) / revC : null, aov: del.length ? rev / del.length : null, ordersMonth: del.length / months, ohTx, ohFixed, wastePct: cost ? waste / cost : null, drvPer: del.length ? drv / del.length : null, growth, l30: l30.length, repeat, wd };
-  }
-  const pct = (x, d = 1) => (x == null || !isFinite(x) ? "—" : (x * 100).toFixed(d) + "%");
-  function prCompute(I, R) {
-    const ordersBase = num(I.orders) || R.ordersMonth || 0, aov = num(I.aov) || R.aov || 0;
-    const overhead = I.overhead !== "" && I.overhead != null ? num(I.overhead) : Math.max(R.ohTx, R.ohFixed);
-    const varPct = (num(I.knet) + num(I.waste)) / 100, varOrder = num(I.varOrder);
-    const mkt = num(I.mkt) / 100;
-    const scen = (k, oMul, cMul) => {
-      const N = ordersBase * oMul, S = N * aov;
-      const need = S ? (overhead + num(I.target) + N * varOrder) / S + varPct : null; // هامش مطلوب من سعر البيع
-      const be = S ? (overhead + N * varOrder) / S + varPct : null; // نقطة التعادل
-      const gm = num(I.margin) ? num(I.margin) / 100 : R.gm; // الهامش الحالي
-      const gmAfter = gm != null ? 1 - (1 - gm) * (1 + mkt) * cMul : null; // بعد تغير تكلفة السوق
-      const profit = gmAfter != null ? S * (gmAfter - varPct) - N * varOrder - overhead : null;
-      return { k, N, S, need, be, gm: gmAfter, profit, ownerDay: profit != null ? profit / 30 : null };
-    };
-    const g = R.growth != null ? R.growth : 0;
-    return { overhead, ordersBase, aov, varPct, varOrder, S: [scen("😟 متشائم", (1 + g) * 0.8, 1.1), scen("🙂 متوقع", 1 + g, 1), scen("😃 متفائل", (1 + g) * 1.2, 0.95)] };
-  }
-  function pricingPage() {
-    const I = prGet(), R = prData(num(I.days) || 60), C = prCompute(I, R);
-    const inp = (k, lab, hint, step = "0.001") => `<label class="f"><span>${lab}</span><input class="in" data-pr="${k}" type="number" inputmode="decimal" step="${step}" value="${I[k] === "" || I[k] == null ? "" : I[k]}" placeholder="${hint || ""}"></label>`;
-    const fromApp = (v, f = money) => (v == null || !isFinite(v) ? "مفيش بيانات لسه" : "من التطبيق: " + f(v));
-    const noData = R.n < 5;
-    return `<div class="card"><div class="h2">🧮 أداة التسعير والتوقعات</div>
-      <p class="mut" style="font-size:13px">بتحسبلك أقل نسبة ربح تغطي التكاليف والمصاريف، والنسبة اللي توصّلك لربحك كصاحب المؤسسة، وتوقعات الشهر الجاي حسب حركة الزباين وتغيّر أسعار السوق.</p>
-      ${noData ? `<p class="notice">📌 لسه الطلبات المسلّمة قليلة (${R.n})، فالحسبة ماشية على الأرقام اللي هتكتبها. كل ما الطلبات تزيد، الأداة هتاخد أرقامك الحقيقية من التطبيق لوحدها.</p>` : ""}
-      <div class="filters">${[30, 60, 90].map((d) => `<button class="${num(I.days) === d ? "on" : ""}" data-prdays="${d}">آخر ${d} يوم</button>`).join("")}</div></div>
-
-      <div class="card"><div class="h2">📊 أرقامك من التطبيق (آخر ${num(I.days)} يوم)</div>
-        <div class="stats">
-          <div class="stat"><span class="mut">طلبات مسلّمة</span><b>${R.n}</b></div>
-          <div class="stat"><span class="mut">مبيعات الأصناف</span><b>${money(R.rev)}</b></div>
-          <div class="stat"><span class="mut">متوسط الطلب</span><b>${R.aov ? money(R.aov) : "—"}</b></div>
-          <div class="stat"><span class="mut">هامشك الحالي</span><b>${pct(R.gm)}</b></div>
-          <div class="stat"><span class="mut">نمو الطلبات (30 يوم)</span><b>${R.growth == null ? "—" : (R.growth >= 0 ? "▲ " : "▼ ") + pct(Math.abs(R.growth), 0)}</b></div>
-          <div class="stat"><span class="mut">زباين بيرجعوا</span><b>${pct(R.repeat, 0)}</b></div>
-        </div>
-        ${R.revC < R.rev ? `<p class="mut" style="font-size:12px">⚠️ فيه أصناف اتباعت ومالهاش تكلفة متسجلة، فالهامش محسوب على اللي ليه تكلفة بس. سجّل التكلفة من 🐟 المنتجات.</p>` : ""}
-        ${R.n >= 7 ? `<p class="mut" style="font-size:12px">📅 أكتر أيام بيع: ${["الأحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة", "السبت"].map((n, i) => [n, R.wd[i]]).sort((a, b) => b[1] - a[1]).slice(0, 2).map((x) => x[0]).join(" و")} – خلي عروضك القوية فيهم.</p>` : ""}
-      </div>
-
-      <div class="card"><div class="h2">⚙️ الافتراضات (عدّلها براحتك)</div>
-        <div class="row2">${inp("target", "🎯 ربحك المستهدف في الشهر (د.ك)", "900")}${inp("overhead", "🏢 المصاريف الثابتة في الشهر", `${fromApp(Math.max(R.ohTx, R.ohFixed))}`)}</div>
-        <div class="row2">${inp("orders", "🧾 طلبات متوقعة في الشهر", `${fromApp(R.ordersMonth, (v) => Math.round(v))}`, "1")}${inp("aov", "💳 متوسط قيمة الطلب", `${fromApp(R.aov)}`)}</div>
-        <div class="row2">${inp("varOrder", "🛵 تكلفة متغيرة لكل طلب (توصيل، تغليف)", R.drvPer != null ? "المندوب: " + money(R.drvPer) : "")}${inp("margin", "📈 هامشك الحالي % (لو فاضي ياخد من التطبيق)", pct(R.gm), "0.1")}</div>
-        <div class="row2">${inp("knet", "💳 عمولة كي نت %", "", "0.1")}${inp("waste", "🗑️ الهالك % من المبيعات", R.wastePct != null ? "من التطبيق: " + pct(R.wastePct) : "", "0.1")}</div>
-        ${inp("mkt", "🌊 تغيّر أسعار السوق المتوقع % (موجب = البضاعة هتغلى)", "مثلاً 10", "1")}
-        <p class="mut" style="font-size:12px">المصاريف الثابتة من التطبيق = الأكبر بين متوسط مصاريفك ورواتبك الفعلية، ومجموع المصاريف الثابتة والرواتب المسجلة. الأرقام بتتحفظ لما تدوس حفظ.</p>
-        <button class="btn sm tq" data-prsave>💾 حفظ الافتراضات</button>
-      </div>
-      <div id="prOut">${prOut(I, R, C)}</div>
-      <div class="card"><div class="h2">🐟 حاسبة العرض</div>
-        <div class="row2">${inp("ofCost", "تكلفة الكيلو", "6")}${inp("ofPcs", "عدد الحبات", "10", "1")}</div>
-        <div class="row2">${inp("ofW", "أقصى وزن للحبة (كيلو)", "0.35")}${inp("ofExtra", "توصيل/كي نت للطلب", "1")}</div>
-        ${inp("ofProfit", "الربح اللي عايزه في الطلب", "5")}
-        <div id="prOffer">${prOffer(I, C)}</div>
-      </div>`;
-  }
-  function prOut(I, R, C) {
-    const E = C.S[1];
-    const mk = (m) => (m != null && m < 1 ? pct(m / (1 - m)) : "—");
-    const pctN = (x) => (x != null && x >= 0.95 ? "مش واقعي (أكتر من 95%)" : pct(x));
-    const status = E.gm == null || E.need == null ? "" : E.be >= 0.95 ? `<p class="notice" style="background:#fee2e2;color:#991b1b">🚨 مصاريفك الثابتة كبيرة على حجم مبيعاتك الحالي، ورفع السعر لوحده مش هيغطيها. الحل الأساسي إنك تزوّد عدد الطلبات (شوف «طلبات محتاجها» تحت) أو تقلل المصاريف.</p>` : E.gm >= E.need ? `<p class="notice" style="background:#dcfce7;color:#166534">✅ هامشك الحالي ${pct(E.gm)} أعلى من المطلوب ${pct(E.need)} – انت ماشي للهدف.</p>` : E.gm >= E.be ? `<p class="notice" style="background:#fef9c3;color:#854d0e">⚠️ انت مغطّي مصاريفك (التعادل ${pct(E.be)}) بس مش هتوصل للهدف. ${E.need >= 0.95 ? "الهدف ده محتاج طلبات أكتر، مش سعر أعلى بس." : `محتاج تزوّد الهامش ${pct(E.need - E.gm)} أو تزود الطلبات.`}</p>` : `<p class="notice" style="background:#fee2e2;color:#991b1b">🚨 هامشك ${pct(E.gm)} أقل من نقطة التعادل ${pct(E.be)} – كده بتخسر. لازم ترفع الأسعار أو تقلل المصاريف.</p>`;
-    const needOrders = (() => { const gm = E.gm; if (gm == null || !C.aov) return null; const per = C.aov * (gm - C.varPct) - C.varOrder; return per > 0 ? (C.overhead + num(I.target)) / per : null; })();
-    const prods = A.products.filter((p) => p.cost != null && num(p.cost) > 0 && p.active !== false);
-    const m = E.need;
-    return `<div class="card"><div class="h2">🎯 النتيجة</div>${status}
-      <div class="stats">
-        <div class="stat"><span class="mut">هامش التعادل (تغطي المصاريف بس)</span><b>${pctN(E.be)}</b><small class="mut">زيادة على التكلفة ${mk(E.be)}</small></div>
-        <div class="stat"><span class="mut">الهامش اللي يوصّلك لهدفك</span><b style="color:#0e7490">${pctN(E.need)}</b><small class="mut">زيادة على التكلفة ${mk(E.need)}</small></div>
-        <div class="stat"><span class="mut">ربحك المتوقع الشهر الجاي</span><b style="color:${(E.profit || 0) >= 0 ? "#16a34a" : "#dc2626"}">${E.profit == null ? "—" : money(E.profit)}</b><small class="mut">${E.ownerDay == null ? "" : "يعني " + money(E.ownerDay) + " في اليوم"}</small></div>
-        <div class="stat"><span class="mut">طلبات محتاجها في الشهر للهدف</span><b>${needOrders ? Math.ceil(needOrders) : "—"}</b><small class="mut">${needOrders ? "حوالي " + Math.ceil(needOrders / 30) + " في اليوم" : ""}</small></div>
-      </div>
-      <p class="mut" style="font-size:12px">«الهامش» = الربح ÷ سعر البيع. «الزيادة على التكلفة» = اللي بتضيفه على سعر الشراء. مثال: تكلفة 6 وهامش 25% ← السعر 8.</p></div>
-      <div class="card"><div class="h2">🔮 التوقعات للشهر الجاي</div>
-      <p class="mut" style="font-size:12px">مبنية على حركة طلباتك آخر 30 يوم${R.growth != null ? ` (${R.growth >= 0 ? "زيادة" : "نقص"} ${pct(Math.abs(R.growth), 0)})` : ""}، وتغيّر السوق اللي كتبته. المتشائم: طلبات أقل 20% والبضاعة أغلى 10%. المتفائل: طلبات أكتر 20% والبضاعة أرخص 5%.</p>
-      <div class="list">${C.S.map((s) => `<div class="it"><div class="t"><b>${s.k}</b><span class="mut">${Math.round(s.N)} طلب · مبيعات ${money(s.S)} · هامش ${pct(s.gm)}</span><span class="mut" style="font-size:12px">المطلوب للهدف ${pctN(s.need)} · التعادل ${pctN(s.be)}</span></div><b style="color:${(s.profit || 0) >= 0 ? "#16a34a" : "#dc2626"}">${s.profit == null ? "—" : money(s.profit)}</b></div>`).join("")}</div></div>
-      <div class="card"><div class="h2">🏷️ الأسعار المقترحة للأصناف</div>
-      ${!prods.length ? `<p class="mut">سجّل «التكلفة» لكل منتج من 🐟 المنتجات علشان أقترحلك سعره.</p>` : m == null || m >= 0.95 ? `<p class="mut">كمّل الافتراضات فوق علشان أحسب السعر المقترح.</p>` : `<div class="list">${prods.map((p) => { const c = num(p.cost) * (1 + num(I.mkt) / 100), sug = Math.ceil((c / (1 - m)) * 4) / 4, cur = num(p.price), cm = cur ? (cur - c) / cur : null; return `<div class="it"><div class="t"><b>${esc(p.name_ar)}</b><span class="mut">التكلفة ${money(c)} · السعر الحالي ${money(cur)} (هامش ${pct(cm)})</span></div><div style="text-align:left"><b style="color:${cur >= sug ? "#16a34a" : "#b45309"}">${money(sug)}</b>${Math.abs(cur - sug) > 0.001 ? `<br><button class="btn sm ghost" data-prapply="${p.id}" data-prv="${sug}">اعتمد</button>` : ""}</div></div>`; }).join("")}</div><p class="mut" style="font-size:12px">السعر المقترح متقرّب لأقرب ربع دينار، ومحسوب على الهامش اللي يوصّلك لهدفك.</p>`}</div>`;
-  }
-  function prOffer(I, C) {
-    const w = num(I.ofPcs) * num(I.ofW), cost = w * num(I.ofCost) + num(I.ofExtra), price = Math.ceil((cost + num(I.ofProfit)) * 4) / 4;
-    const avgW = num(I.ofPcs) * (num(I.ofW) - 0.025), m = price ? (price - cost) / price : 0;
-    if (!w) return "";
-    return `<div class="line"><span>الوزن (أقصى)</span><b>${fq(w)} كيلو</b></div><div class="line"><span>التكلفة الكاملة</span><b>${money(cost)}</b></div>
-      <div class="line"><span>💰 سعر العرض</span><b style="color:#0e7490;font-size:20px">${money(price)}</b></div>
-      <div class="line"><span>الكيلو على الزبون</span><b>~ ${money(price / (avgW > 0 ? avgW : w))}</b></div>
-      <div class="line"><span>ربحك</span><b style="color:#16a34a">${money(price - cost)} (هامش ${pct(m)})</b></div>
-      ${C.S[1].need != null ? `<p class="mut" style="font-size:12px">${m >= C.S[1].need ? "✅ العرض ده فوق الهامش المطلوب لهدفك." : "ℹ️ هامش العرض أقل من المطلوب لهدفك – كويس كعرض لجذب زباين جداد، بس ماتعتمدش عليه طول الوقت."}</p>` : ""}`;
-  }
-  function prRecalc() {
-    const I = prGet(), R = prData(num(I.days) || 60), C = prCompute(I, R);
-    const o = document.getElementById("prOut"); if (o) o.innerHTML = prOut(I, R, C);
-    const f = document.getElementById("prOffer"); if (f) f.innerHTML = prOffer(I, C);
-  }
-  document.addEventListener("input", (e) => { const k = e.target && e.target.dataset && e.target.dataset.pr; if (!k) return; A.prLocal = { ...(A.prLocal || {}), [k]: e.target.value === "" ? "" : num(e.target.value) }; prRecalc(); });
-  // =================== 🧠 عقل جوتن: السوق + إنستجرام + التسعير ===================
-  const FISH = [["زبيدي", /زبيدي/], ["هامور", /هامور|هوامير/], ["بالول", /بالول|بواليل/], ["ميد", /ميد/], ["شعم", /شعم|شعوم/], ["نويبي", /نويبي/], ["سيباس", /سيباس|سبياس/], ["سبيطي", /سبيطي/], ["ربيان", /ربيان|روبيان/], ["بياح", /بياح/], ["نقرور", /نقرور/], ["مزيزي", /مزيزي/], ["عندق", /عندق/], ["جنعد", /جنعد/], ["قبقب", /قبقب/], ["سوبريم", /سوبريم/]];
-  const fishOf = (t) => { const s = String(t || ""); const f = FISH.find(([, re]) => re.test(s)); return f ? f[0] : null; };
-  const fishIn = (t) => FISH.filter(([, re]) => re.test(String(t || ""))).map(([n]) => n);
-  const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-  const q4 = (x) => Math.round(x * 4) / 4;
-  function brainPage() {
-    const I = prGet(), R = prData(num(I.days) || 60), C = prCompute(I, R), E = C.S[1];
-    const MP = A.mprices || [], IG = A.igposts || [], costs = I.costs || {};
-    const recent = (d, days) => Date.now() - new Date(d).getTime() <= days * 86400000;
-    const be = E.be != null && E.be < 0.95 ? Math.max(0.05, E.be) : 0.1, goal = E.need != null && E.need < 0.6 ? Math.max(be, E.need) : 0.25;
-    const avgV = IG.length ? IG.reduce((a, p) => a + num(p.views), 0) / IG.length : 0;
-    const types = [...new Set([...MP.map((m) => fishOf(m.item)), ...Object.keys(costs).filter((k) => num(costs[k]) > 0), ...A.products.filter((p) => p.cost != null).map((p) => fishOf(p.name_ar))].filter(Boolean))];
-    const prodCost = (t) => { const p = A.products.find((x) => fishOf(x.name_ar) === t && x.cost != null); return p ? num(p.cost) : null; };
-    const rows = types.map((t) => {
-      const cmpAll = [...new Set(MP.filter((m) => fishOf(m.item) === t && m.kind !== "own").map((m) => m.item.trim()))], cmp = (I.cmp || {})[t] || "";
-      const mk = MP.filter((m) => fishOf(m.item) === t && m.kind !== "own" && recent(m.seen_on, 60) && (!cmp || m.item.trim() === cmp)).map((m) => num(m.price));
-      const own = MP.filter((m) => fishOf(m.item) === t && m.kind === "own").sort((a, b) => String(b.seen_on).localeCompare(String(a.seen_on)))[0];
-      const cost = num(costs[t]) || prodCost(t);
-      const posts = IG.filter((p) => fishIn(p.caption).includes(t)), pv = posts.length ? posts.reduce((a, p) => a + num(p.views), 0) / posts.length : null;
-      const med = median(mk), lo = mk.length ? Math.min(...mk) : null, hi = mk.length ? Math.max(...mk) : null;
-      let bestCust = med != null ? q4(med * 0.95) : null, floor = cost ? q4(cost / (1 - be) + 0.124) : null, goalP = cost ? q4(cost / (1 - goal) + 0.124) : null, rec = null, why = "";
-      if (cost && med != null) {
-        const cap = med * 0.95;
-        if (goalP <= cap) { rec = goalP; why = "بيحقق هدفك وأرخص من السوق"; }
-        else if (floor <= cap) { rec = q4(cap); why = "السوق مش هيستحمل هامش هدفك كامل – فالمقترح هو نفس أفضل سعر للزبون، وانت لسه كسبان"; }
-        else { rec = floor; why = "⚠️ تكلفتك عالية على سعر السوق – أي سعر أقل من كده هتخسر فيه"; }
-      } else if (cost) { rec = goalP; why = "مفيش أسعار سوق مسجلة للنوع ده – السعر محسوب على هدفك بس"; }
-      return { t, cmpAll, cmp, n: mk.length, med, lo, hi, own, cost, bestCust, floor, rec, why, margin: rec && cost ? (rec - cost) / rec : null, posts: posts.length, interest: pv != null && avgV ? pv / avgV : null };
-    }).sort((a, b) => (b.cost ? 1 : 0) - (a.cost ? 1 : 0) || b.posts - a.posts);
-    const lastIG = IG.reduce((a, p) => (p.updated_at > a ? p.updated_at : a), "");
-    const top = [...IG].sort((a, b) => num(b.views) - num(a.views)).slice(0, 5);
-    const withPrice = IG.filter((p) => /[\d٠-٩]/.test(String(p.caption || "").replace(/#\S+/g, "").replace(/[\d٠-٩]+\s*[\/-]\s*[\d٠-٩]+(\s*[\/-]\s*[\d٠-٩]+)?/g, "").replace(/\b\d{4}\b/g, ""))), noPrice = IG.filter((p) => !withPrice.includes(p));
-    const av = (a) => (a.length ? Math.round(a.reduce((s, p) => s + num(p.views), 0) / a.length) : 0);
-    const KIND = { market: "📰 سوق", competitor: "🏪 منافس", own: "📸 أسعارك" };
-    return `<div class="card"><div class="h2">🧠 عقل جوتن</div>
-      <p class="mut" style="font-size:13px">أرقام بوستاتك على إنستجرام.</p>
-</div>
-
-      <div class="card"><div class="h2">📸 إنستجرام (آخر 30 يوم)</div>
-      ${!IG.length ? `<p class="mut">لسه مفيش بيانات. اطلب من Claude «حدّث عقل جوتن» وهو يجيب أرقام بوستاتك.</p>` : `
-        <p class="mut" style="font-size:12px">آخر تحديث: ${lastIG ? fmtDate(lastIG) : "—"} · ${IG.length} بوست · متوسط المشاهدات ${Math.round(avgV)}</p>
-        <div class="stats"><div class="stat"><span class="mut">بوستات فيها أسعار</span><b>${av(withPrice)}</b><small class="mut">متوسط مشاهدات (${withPrice.length} بوست)</small></div><div class="stat"><span class="mut">بوستات من غير أسعار</span><b>${av(noPrice)}</b><small class="mut">متوسط مشاهدات (${noPrice.length} بوست)</small></div></div>
-        <div class="h2" style="font-size:15px;margin-top:8px">🏆 أعلى 5 بوستات</div>
-        <div class="list">${top.map((p) => `<a class="it" href="${esc(p.permalink)}" target="_blank" rel="noopener"><div class="t"><b>${esc(String(p.caption || "").slice(0, 70))}</b><span class="mut">${fmtDate(p.posted_at)} · ${p.media_type === "REELS" ? "ريل" : "بوست"}</span></div><b>👁 ${num(p.views).toLocaleString("en")}</b></a>`).join("")}</div>
-        <p class="mut" style="font-size:12px">الأرقام دي مشاهدات ووصول، مش مبيعات. علشان تعرف أنهي بوست جاب طلبات، اكتب كود خصم مختلف في كل بوست وتابعه من 🎟️ الكوبونات.</p>`}</div>`;
-  }
-  document.addEventListener("change", (e) => { const t = e.target && e.target.dataset && e.target.dataset.brcmp; if (!t) return; const c = { ...(prGet().cmp || {}) }; c[t] = e.target.value; A.prLocal = { ...(A.prLocal || {}), cmp: c }; render(); });
-  document.addEventListener("input", (e) => { const t = e.target && e.target.dataset && e.target.dataset.brcost; if (!t) return; const c = { ...(prGet().costs || {}) }; c[t] = e.target.value === "" ? "" : num(e.target.value); A.prLocal = { ...(A.prLocal || {}), costs: c }; });
   // =================== 📥 استيراد Excel (يصحّح الحسابات) + تراجع ===================
   const YN = (v) => (v === true ? "أيوه" : v === false ? "لأ" : "");
   const isYes = (v) => /^(أيوه|ايوه|نعم|yes|true|1|✓)$/i.test(String(v == null ? "" : v).trim());
@@ -1721,7 +1550,7 @@
     const rb = $("resetBtn"); if (rb) rb.onclick = async () => { if (await UI.ask("مسح كل التعديلات والطلبات التجريبية؟")) { await Store.resetDemo(); await refresh(); toast("تم"); } };
   }
   document.addEventListener("click", async (e) => {
-    const el = e.target.closest("[data-brsave],[data-mpadd],[data-mpdel],[data-prdays],[data-prsave],[data-prapply],[data-impx],[data-impin],[data-imph],[data-tab],[data-of],[data-newprod],[data-editprod],[data-editcat],[data-editban],[data-bulk],[data-bulksave],[data-quick],[data-storeopen],[data-adddrv],[data-editheader],[data-bcast],[data-vcf],[data-copynums],[data-pushall],[data-import],[data-delcust],[data-delorder],[data-delallorders],[data-period],[data-addtx],[data-export],[data-settle],[data-rpaid],[data-deltx],[data-sf],[data-smv],[data-shist],[data-asub],[data-buy],[data-stockpick],[data-newsup],[data-supedit],[data-suppay],[data-supstmt],[data-supbuy],[data-newcust],[data-cpay],[data-csell],[data-cstmt],[data-cedit],[data-cpnew],[data-cpedit],[data-cptog],[data-cpshare],[data-dmove],[data-dmlog],[data-fees],[data-plist],[data-csub],[data-gocollect],[data-msub],[data-addmenu],[data-esub],[data-isub],[data-rk],[data-rxlsx],[data-rprint],[data-gomsub],[data-xlsx],[data-backup],[data-emp],[data-esal],[data-eadv],[data-rec],[data-xfer],[data-boxopen],[data-partners],[data-draw],[data-oinv],[data-cday],[data-dclose],[data-carch],[data-cmeta],[data-dsettle],[data-cexport],[data-printrec],[data-pstmt],[data-osplit],[data-dmdel]"); if (!el || !A.me) return;
+    const el = e.target.closest("[data-impx],[data-impin],[data-imph],[data-tab],[data-of],[data-newprod],[data-editprod],[data-editcat],[data-editban],[data-bulk],[data-bulksave],[data-quick],[data-storeopen],[data-adddrv],[data-editheader],[data-bcast],[data-vcf],[data-copynums],[data-pushall],[data-import],[data-delcust],[data-delorder],[data-delallorders],[data-period],[data-addtx],[data-export],[data-settle],[data-rpaid],[data-deltx],[data-sf],[data-smv],[data-shist],[data-asub],[data-buy],[data-stockpick],[data-newsup],[data-supedit],[data-suppay],[data-supstmt],[data-supbuy],[data-newcust],[data-cpay],[data-csell],[data-cstmt],[data-cedit],[data-cpnew],[data-cpedit],[data-cptog],[data-cpshare],[data-dmove],[data-dmlog],[data-fees],[data-plist],[data-csub],[data-gocollect],[data-msub],[data-addmenu],[data-esub],[data-isub],[data-rk],[data-rxlsx],[data-rprint],[data-gomsub],[data-xlsx],[data-backup],[data-emp],[data-esal],[data-eadv],[data-rec],[data-xfer],[data-boxopen],[data-partners],[data-draw],[data-oinv],[data-cday],[data-dclose],[data-carch],[data-cmeta],[data-dsettle],[data-cexport],[data-printrec],[data-pstmt],[data-osplit],[data-dmdel]"); if (!el || !A.me) return;
     const d = el.dataset;
     try {
       if (d.tab) { A.tab = d.tab; render(); scrollTo(0, 0); }
@@ -1771,12 +1600,6 @@
       else if (d.xlsx !== undefined) exportXlsx(false);
       else if (d.backup !== undefined) exportXlsx(true);
       else if (d.impx !== undefined) exportEditable();
-      else if (d.brsave !== undefined) { const v = { ...prGet() }; try { await Store.saveSettings({ pricing: v }); A.settings.pricing = v; A.prLocal = {}; toast("اتحفظ ✓"); render(); } catch (e) { toast("❌ " + e.message, "err"); } }
-      else if (d.mpadd !== undefined) { const r = { item: $("mpI").value.trim(), price: num($("mpP").value), source: $("mpS").value.trim() || null, kind: $("mpK").value, seen_on: $("mpD").value || dayKey(new Date()), url: $("mpU").value.trim() || null }; if (!r.item || !(r.price > 0)) return toast("اكتب النوع والسعر", "err"); try { await Store.saveMarketPrice(r); A.mprices = await Store.marketPrices(); toast("اتضاف ✓"); render(); } catch (e) { toast("❌ " + e.message, "err"); } }
-      else if (d.mpdel) { if (!(await UI.ask("تمسح السعر ده؟"))) return; try { await Store.delMarketPrice(d.mpdel); A.mprices = await Store.marketPrices(); render(); } catch (e) { toast("❌ " + e.message, "err"); } }
-      else if (d.prdays) { A.prLocal = { ...(A.prLocal || {}), days: +d.prdays }; render(); }
-      else if (d.prsave !== undefined) { const v = { ...prGet() }; try { await Store.saveSettings({ pricing: v }); A.settings.pricing = v; A.prLocal = {}; toast("اتحفظ ✓"); } catch (e) { toast("❌ " + e.message, "err"); } }
-      else if (d.prapply) { const p = A.products.find((x) => x.id === d.prapply); if (!p) return; if (!(await UI.ask(`تغيّر سعر «${p.name_ar}» من ${money(p.price)} لـ ${money(+d.prv)}؟`))) return; try { await Store.saveProduct({ ...p, old_price: p.old_price, price: +d.prv }); toast("✅ السعر اتغير"); await refresh(); } catch (e) { toast("❌ " + e.message, "err"); } }
       else if (d.impin !== undefined) importPick();
       else if (d.imph !== undefined) importHistory();
       else if (d.emp) empSheet(d.emp === "new" ? null : d.emp);
