@@ -906,6 +906,7 @@
     const av = (a) => (a.length ? Math.round(a.reduce((s, p) => s + num(p.views), 0) / a.length) : 0);
     const KIND = { market: "📰 سوق", competitor: "🏪 منافس", own: "📸 أسعارك" };
     return `<div class="card"><div class="h2">🧠 عقل جوتن</div>
+      <a class="btn sm tq" href="https://claude.ai/artifact/Xmcy3k9enMTkRdqq3q6SgR" target="_blank" rel="noopener" style="display:inline-block;margin:4px 0 8px;text-decoration:none">🧠 افتح عقل جوتين الكامل (ردود، كابشن، محاسبة، تسعير)</a>
       <p class="mut" style="font-size:13px">بيجمع أسعار السوق والمنافسين، وأرقام بوستاتك على إنستجرام، وتكلفتك ومصاريفك من أداة التسعير، ويقولك لكل نوع: أفضل سعر يشتري بيه الزبون، وأفضل سعر تبيع بيه بهامش يكسّبك.</p>
       <p class="mut" style="font-size:12px">🎯 من أداة التسعير: هامش التعادل ${pct(be)} · هامش هدفك ${pct(goal)}${E.need != null && E.need >= 0.6 ? " (هدفك محتاج طلبات أكتر، فحطيت 25% كهامش واقعي)" : ""}</p></div>
 
