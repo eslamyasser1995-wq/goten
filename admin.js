@@ -906,24 +906,9 @@
     const av = (a) => (a.length ? Math.round(a.reduce((s, p) => s + num(p.views), 0) / a.length) : 0);
     const KIND = { market: "📰 سوق", competitor: "🏪 منافس", own: "📸 أسعارك" };
     return `<div class="card"><div class="h2">🧠 عقل جوتن</div>
-      <a class="btn sm tq" href="https://claude.ai/artifact/Xmcy3k9enMTkRdqq3q6SgR" target="_blank" rel="noopener" style="display:inline-block;margin:4px 0 8px;text-decoration:none">🧠 افتح عقل جوتين الكامل (ردود، كابشن، محاسبة، تسعير)</a>
-      <p class="mut" style="font-size:13px">بيجمع أسعار السوق والمنافسين، وأرقام بوستاتك على إنستجرام، وتكلفتك ومصاريفك من أداة التسعير، ويقولك لكل نوع: أفضل سعر يشتري بيه الزبون، وأفضل سعر تبيع بيه بهامش يكسّبك.</p>
-      <p class="mut" style="font-size:12px">🎯 من أداة التسعير: هامش التعادل ${pct(be)} · هامش هدفك ${pct(goal)}${E.need != null && E.need >= 0.6 ? " (هدفك محتاج طلبات أكتر، فحطيت 25% كهامش واقعي)" : ""}</p></div>
-
-      <div class="card"><div class="h2">🏷️ التوصيات لكل نوع</div>
-      ${!rows.length ? `<p class="mut">ضيف أسعار سوق أو تكلفة لأي نوع تحت علشان تظهر التوصيات.</p>` : `<div class="list">${rows.map((r) => `<div class="it" style="display:block"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:16px">🐟 ${r.t}</b>${r.rec ? `<b style="color:#0e7490;font-size:18px">${money(r.rec)}</b>` : ""}</div>
-        <div class="mut" style="font-size:12.5px;line-height:1.9">
-        ${r.cmpAll.length > 1 ? `قارن مع: <select class="in" style="display:inline-block;width:auto;padding:4px 8px;margin:2px 0" data-brcmp="${r.t}"><option value="">كل الأسعار (${r.cmpAll.length})</option>${r.cmpAll.map((c) => `<option ${c === r.cmp ? "selected" : ""}>${esc(c)}</option>`).join("")}</select><br>${!r.cmp && r.hi && r.lo && r.hi / r.lo > 1.3 ? `<span style="color:#b45309">⚠️ الأسعار مختلفة جامد (كويتي ومستورد أو أحجام مختلفة) – اختار الأقرب لبضاعتك</span><br>` : ""}` : ""}
-        ${r.med != null ? `السوق: متوسط ${money(r.med)} (من ${money(r.lo)} لـ ${money(r.hi)} · ${r.n} سعر)` : "السوق: مفيش أسعار مسجلة آخر 60 يوم"}<br>
-        ${r.own ? `آخر سعر نزّلته: ${money(r.own.price)} (${esc(r.own.seen_on)})${r.own.note ? " · " + esc(r.own.note) : ""}<br>` : ""}
-        تكلفتك للكيلو: <input class="in" style="display:inline-block;width:90px;padding:4px 8px;margin:2px 0" type="number" step="0.001" inputmode="decimal" data-brcost="${r.t}" value="${r.cost || ""}" placeholder="اكتبها"><br>
-        ${r.bestCust != null ? `👤 أفضل سعر يشتري بيه الزبون: <b>${money(r.bestCust)}</b> (أقل من السوق 5%)<br>` : ""}
-        ${r.floor ? `🛑 أقل سعر ماتنزلش تحته: <b>${money(r.floor)}</b><br>` : ""}
-        ${r.rec ? `✅ السعر المقترح: <b>${money(r.rec)}</b> · هامش ${pct(r.margin)} · ربح ${money(r.rec - r.cost)} في الكيلو<br><span style="font-size:12px">${r.why}</span><br>` : ""}
-        ${r.interest != null ? `📸 اهتمام إنستجرام: ${r.posts} بوست · ${r.interest >= 1.2 ? "🔥 أعلى من المتوسط" : r.interest >= 0.8 ? "عادي" : "🧊 أقل من المتوسط"} (${Math.round(r.interest * 100)}%)` : ""}
-        </div></div>`).join("")}</div>`}
-      <button class="btn sm tq" data-brsave style="margin-top:8px">💾 حفظ التكاليف</button>
-      <p class="mut" style="font-size:12px">السعر المقترح متقرّب لأقرب ربع دينار. «أقل سعر» = اللي يغطي التكلفة ومصاريفك الثابتة بس، يعني ده الحد الأدنى لأي عرض.</p></div>
+      <a class="btn sm tq" href="https://claude.ai/artifact/Xmcy3k9enMTkRdqq3q6SgR" target="_blank" rel="noopener" style="display:inline-block;margin:4px 0 8px;text-decoration:none">🧠 افتح عقل جوتين الكامل (ردود، كابشن، محاسبة، فيديو)</a>
+      <p class="mut" style="font-size:13px">أرقام بوستاتك على إنستجرام.</p>
+</div>
 
       <div class="card"><div class="h2">📸 إنستجرام (آخر 30 يوم)</div>
       ${!IG.length ? `<p class="mut">لسه مفيش بيانات. اطلب من Claude «حدّث عقل جوتن» وهو يجيب أرقام بوستاتك.</p>` : `
@@ -931,15 +916,7 @@
         <div class="stats"><div class="stat"><span class="mut">بوستات فيها أسعار</span><b>${av(withPrice)}</b><small class="mut">متوسط مشاهدات (${withPrice.length} بوست)</small></div><div class="stat"><span class="mut">بوستات من غير أسعار</span><b>${av(noPrice)}</b><small class="mut">متوسط مشاهدات (${noPrice.length} بوست)</small></div></div>
         <div class="h2" style="font-size:15px;margin-top:8px">🏆 أعلى 5 بوستات</div>
         <div class="list">${top.map((p) => `<a class="it" href="${esc(p.permalink)}" target="_blank" rel="noopener"><div class="t"><b>${esc(String(p.caption || "").slice(0, 70))}</b><span class="mut">${fmtDate(p.posted_at)} · ${p.media_type === "REELS" ? "ريل" : "بوست"}</span></div><b>👁 ${num(p.views).toLocaleString("en")}</b></a>`).join("")}</div>
-        <p class="mut" style="font-size:12px">الأرقام دي مشاهدات ووصول، مش مبيعات. علشان تعرف أنهي بوست جاب طلبات، اكتب كود خصم مختلف في كل بوست وتابعه من 🎟️ الكوبونات.</p>`}</div>
-
-      <div class="card"><div class="h2">📰 أسعار السوق والمنافسين</div>
-        <div class="row2"><label class="f"><span>النوع والحجم</span><input class="in" id="mpI" placeholder="مثلاً زبيدي وسط"></label><label class="f"><span>السعر للكيلو</span><input class="in" id="mpP" type="number" step="0.001" inputmode="decimal"></label></div>
-        <div class="row2"><label class="f"><span>المصدر</span><input class="in" id="mpS" placeholder="حساب منافس، سوق شرق، موقع..."></label><label class="f"><span>النوع</span><select class="in" id="mpK"><option value="competitor">🏪 منافس</option><option value="market">📰 سوق</option><option value="own">📸 أسعاري</option></select></label></div>
-        <div class="row2"><label class="f"><span>التاريخ</span><input class="in" id="mpD" type="date" value="${dayKey(new Date())}"></label><label class="f"><span>لينك (اختياري)</span><input class="in" id="mpU" placeholder="https://"></label></div>
-        <button class="btn sm" data-mpadd>➕ ضيف السعر</button>
-        <div class="list" style="margin-top:10px">${[...MP].sort((a, b) => String(b.seen_on).localeCompare(String(a.seen_on))).map((m) => `<div class="it"><div class="t"><b>${esc(m.item)} · ${money(m.price)}</b><span class="mut" style="font-size:12px">${KIND[m.kind] || ""} · ${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.source || "مصدر")}</a>` : esc(m.source || "")} · ${esc(m.seen_on)}${m.note ? " · " + esc(m.note) : ""}</span></div><button class="btn sm ghost" data-mpdel="${m.id}">🗑️</button></div>`).join("") || '<p class="mut">مفيش أسعار لسه.</p>'}</div>
-        <p class="mut" style="font-size:12px">التوصيات بتستخدم أسعار السوق والمنافسين بتاعة آخر 60 يوم بس. كل ما تضيف أسعار أكتر وأحدث، التوصية بتبقى أدق.</p></div>`;
+        <p class="mut" style="font-size:12px">الأرقام دي مشاهدات ووصول، مش مبيعات. علشان تعرف أنهي بوست جاب طلبات، اكتب كود خصم مختلف في كل بوست وتابعه من 🎟️ الكوبونات.</p>`}</div>`;
   }
   document.addEventListener("change", (e) => { const t = e.target && e.target.dataset && e.target.dataset.brcmp; if (!t) return; const c = { ...(prGet().cmp || {}) }; c[t] = e.target.value; A.prLocal = { ...(A.prLocal || {}), cmp: c }; render(); });
   document.addEventListener("input", (e) => { const t = e.target && e.target.dataset && e.target.dataset.brcost; if (!t) return; const c = { ...(prGet().costs || {}) }; c[t] = e.target.value === "" ? "" : num(e.target.value); A.prLocal = { ...(A.prLocal || {}), costs: c }; });
